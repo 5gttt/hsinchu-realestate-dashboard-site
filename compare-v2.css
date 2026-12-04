@@ -11,7 +11,7 @@
 .v2 .panel { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; padding: 24px 0 0; }
 .v2 .pk { height: 32px; border-radius: 16px; transition: border-color .15s, background .15s; }
 .v2 .pk:hover { background: var(--hover); }
-.v2 .cmp td, .v2 .rank-t td, .v2 .rank-t td { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+.v2 .cmp td, .v2 .rank-t td { font-family: var(--sans); font-variant-numeric: tabular-nums; }
 .v2 .cmp thead th { font-weight: 600; }
 .v2 .cmp tbody tr:hover td, .v2 .rank-t tr:hover td { background: var(--hover); }
 .v2 .grid2 { gap: 48px 40px; }

@@ -2,6 +2,7 @@
 // 舊版備份：backups/pre-county-expand-20260930/webapp/app.js（原始版本另見 git 歷史）
 
 const ROOMS = ['毛胚屋', '一房', '兩房', '三房', '四房', '五房以上'];
+const RT_COLORS = ['oklch(0.76 0.01 250)', 'oklch(0.58 0.11 300)', 'oklch(0.62 0.15 45)', 'var(--acc)', 'oklch(0.52 0.11 150)', 'oklch(0.32 0.01 250)'];
 const PER_PAGE = 15;
 const POLICY_MARK = { month: '2024-09', text: '第七波信用管制' };
 const CONCENTRATION_RATIO = 30;   // 單一建案佔當月成交超過此 % → 警示
@@ -9,6 +10,8 @@ const CONCENTRATION_MIN = 10;     // 當月成交少於此筆數不判斷，避�
 const EXPAND_FIELDS = ['建物型態', '土地位置建物門牌', '棟及號', '主要用途', '車位類別', '車位坪數', '車位總價元', '備註'];
 
 const S = { year: 'all', region: 'all', month: 'all', type: 'all', period: 'all', exSp: true, exG: true, exNR: true, sort: 'k', dir: -1, page: 0, q: '' };
+const RT = { gran: null, style: 'line', hidden: new Set() }; // 房型佔比變動趨勢狀態（gran=null 依期間長度自動選季/月）
+let RT_LAST = { cur: [], ms: [] };
 let DATA = [], MONTHS = [], CITIES = [], CUR = [], CONC = [], BROKEN = [];
 let PARK = null;   // 車位明細（另外載入，晚到再補畫車位卡）
 let DET = {};      // 數字卡點擊明細：key → { title, html }
@@ -304,9 +307,188 @@ function render() {
     <table class="rtbl"><tr><th>房型</th><th>件數</th><th>佔比</th><th>平均坪數</th><th>平均單價</th></tr>
     ${rm.map(r => `<tr><td><span class="sw" style="background:${rcol(r.k)}"></span>${r.l}</td><td>${r.n.toLocaleString()}</td><td>${(r.n / cur.length * 100).toFixed(1)}%</td><td>${r.n ? f1(r.ping) : '—'}</td><td>${r.n ? f1(r.p) : '—'}</td></tr>`).join('')}</table>` : EMPTY;
 
+  RT_LAST = { cur, ms };
+  renderRoomTrend(cur, ms);
+
   renderTable();
   renderQA();
   if (window.onHomeRender) window.onHomeRender({ cur, byM, rs, ps, rmTop, tr });   // 新版首頁（index-v2）用來更新摺疊區塊摘要
+}
+
+// ---------- 各房型佔比變動趨勢 ----------
+const qKey = m => `${m.slice(0, 4)}Q${Math.ceil(+m.slice(5) / 3)}`;
+const qLabel = q => `${q.slice(2, 4)}${q.slice(4)}`;
+
+function renderRoomTrend(cur, ms) {
+  const el = $('chRoomTrend');
+  if (!el) return;
+  const gran = RT.gran || (ms.length > 12 ? 'q' : 'm');
+  if ($('rtGran')) [...$('rtGran').children].forEach(b => b.classList.toggle('on', b.dataset.v === gran));
+  if ($('rtStyle')) [...$('rtStyle').children].forEach(b => b.classList.toggle('on', b.dataset.v === RT.style));
+  if ($('rtSub')) $('rtSub').textContent = `% · 依${gran === 'q' ? '季度' : '月份'}統計`;
+
+  const withRoom = cur.filter(x => x.rooms >= 0);
+  if (!withRoom.length || !ms.length) {
+    el.innerHTML = EMPTY;
+    if ($('rtSum')) $('rtSum').innerHTML = '';
+    if ($('rtLegend')) $('rtLegend').innerHTML = '';
+    return;
+  }
+
+  // 依月份或季度分桶
+  const keys = gran === 'q' ? [...new Set(ms.map(qKey))] : ms.slice();
+  const map = Object.fromEntries(keys.map(k => [k, { key: k, label: gran === 'q' ? qLabel(k) : mLabel(k), counts: ROOMS.map(() => 0), tot: 0 }]));
+  withRoom.forEach(x => {
+    const k = gran === 'q' ? qKey(x.m) : x.m;
+    const b = map[k];
+    if (!b) return;
+    b.counts[x.rooms]++;
+    b.tot++;
+  });
+  const buckets = keys.map(k => map[k]);
+  const valid = buckets.filter(b => b.tot > 0);
+
+  // 有成交的房型（依總量由高到低排列，圖例與堆疊順序更直覺）
+  const present = ROOMS.map((l, k) => ({
+    k, l, color: RT_COLORS[k],
+    tot: buckets.reduce((s, b) => s + b.counts[k], 0),
+  })).filter(x => x.tot > 0).sort((a, b) => b.tot - a.tot);
+
+  const visible = present.filter(x => !RT.hidden.has(x.k));
+  const active = visible.length ? visible : present;
+  if (!visible.length) RT.hidden.clear();
+
+  // 趨勢摘要：比較最新期 vs 較早期（≥6 期時取近 3 期 vs 前 3 期平均，避免單期波動）
+  const sumEl = $('rtSum');
+  if (sumEl) {
+    if (valid.length >= 2) {
+      const use3 = valid.length >= 6;
+      const curSlice = use3 ? valid.slice(-3) : [valid[valid.length - 1]];
+      const prevSlice = use3 ? valid.slice(-6, -3) : [valid[0]];
+      const curTot = curSlice.reduce((s, b) => s + b.tot, 0) || 1;
+      const prevTot = prevSlice.reduce((s, b) => s + b.tot, 0) || 1;
+      const unit = gran === 'q' ? '季' : '月';
+      const cap = use3 ? `近 3 ${unit} vs 前 3 ${unit}` : `${valid[valid.length - 1].label} vs ${valid[0].label}`;
+      const top3 = present.slice(0, 3).map(rm => {
+        const pNow = curSlice.reduce((s, b) => s + b.counts[rm.k], 0) / curTot * 100;
+        const pPrev = prevSlice.reduce((s, b) => s + b.counts[rm.k], 0) / prevTot * 100;
+        const diff = pNow - pPrev;
+        const cls = Math.abs(diff) < 0.3 ? '' : (diff > 0 ? 'up' : 'dn');
+        const arrow = Math.abs(diff) < 0.3 ? '' : (diff > 0 ? '↑ ' : '↓ ');
+        return `<span class="rt-sum-item"><i style="background:${rm.color}"></i>${rm.l} <b>${pNow.toFixed(1)}%</b><span class="chg ${cls}">${arrow}${diff > 0 ? '+' : ''}${diff.toFixed(1)}pp</span></span>`;
+      }).join('');
+      sumEl.innerHTML = `<span class="rt-sum-cap">${cap}</span>${top3}`;
+    } else {
+      sumEl.innerHTML = '<span class="rt-sum-cap">目前僅 1 個期間，選擇較長期間可觀察結構變動趨勢</span>';
+    }
+  }
+
+  // 圖表繪製
+  const W = Math.max(el.clientWidth, 260), H = 240;
+  const isStack = RT.style === 'stack';
+  const pl = 40, pr = isStack ? 12 : 52, pt = 22, pb = 28;
+  const iw = W - pl - pr, ih = H - pt - pb;
+  const markKey = gran === 'q' ? qKey(POLICY_MARK.month) : POLICY_MARK.month;
+  const mi = buckets.findIndex(b => b.key === markKey);
+
+  let s = `<svg width="${W}" height="${H}">`;
+
+  if (isStack) {
+    const sy = v => pt + ih - (v / 100) * ih;
+    [0, 25, 50, 75, 100].forEach(t => {
+      s += `<line class="gl" x1="${pl}" x2="${W - pr}" y1="${sy(t)}" y2="${sy(t)}"/><text class="ax" x="${pl - 8}" y="${sy(t) + 3.5}" text-anchor="end">${t}%</text>`;
+    });
+    const bw = iw / buckets.length, w = Math.min(bw * 0.66, 44), step = Math.ceil(buckets.length / (iw / 50));
+    buckets.forEach((b, i) => {
+      const x = pl + bw * i + (bw - w) / 2;
+      if (i === mi) s += `<line class="mk" x1="${x + w / 2}" x2="${x + w / 2}" y1="${pt - 6}" y2="${pt + ih}"/><text class="mkt" x="${x + w / 2 + 6}" y="${pt + 4}">${POLICY_MARK.text}</text>`;
+      if (b.tot > 0) {
+        let acc = 0;
+        active.forEach(rm => {
+          const pctVal = b.counts[rm.k] / b.tot * 100;
+          if (pctVal <= 0) return;
+          const y1 = sy(acc + pctVal), y2 = sy(acc);
+          s += `<rect x="${x}" y="${y1}" width="${w}" height="${Math.max(y2 - y1 - 0.6, 0.5)}" rx="1" fill="${rm.color}"/>`;
+          acc += pctVal;
+        });
+      }
+      if (i % step === 0 || buckets.length <= 12) s += `<text class="ax" x="${x + w / 2}" y="${H - 8}" text-anchor="middle">${b.label}</text>`;
+      const tipLines = active.map(rm => {
+        const n = b.counts[rm.k], p = b.tot ? (n / b.tot * 100) : 0;
+        return { n, p, text: `${rm.l}　<b>${p.toFixed(1)}%</b>（${n} 件）` };
+      }).sort((a, b2) => b2.p - a.p).map(x2 => x2.text);
+      const tip = b.tot ? `${b.label} · 共 ${b.tot.toLocaleString()} 件<br>${tipLines.join('<br>')}` : `${b.label} · 無資料`;
+      s += `<rect x="${pl + bw * i}" y="${pt}" width="${bw}" height="${ih}" fill="transparent" data-tip="${esc(tip)}"/>`;
+    });
+  } else {
+    const maxPct = Math.max(20, ...active.flatMap(rm => valid.map(b => b.counts[rm.k] / b.tot * 100)));
+    const y = nice(0, Math.min(100, maxPct * 1.12));
+    const yHi = Math.min(100, Math.max(y.hi, maxPct));
+    const ticks = y.t.filter(t => t <= 100);
+    if (ticks[ticks.length - 1] < yHi) ticks.push(yHi);
+    const sy = v => pt + ih - (v / (yHi || 1)) * ih;
+    const sx = i => pl + (buckets.length === 1 ? iw / 2 : iw * i / (buckets.length - 1));
+    const step = Math.ceil(buckets.length / (iw / 52));
+
+    ticks.forEach(t => {
+      s += `<line class="gl" x1="${pl}" x2="${W - pr}" y1="${sy(t)}" y2="${sy(t)}"/><text class="ax" x="${pl - 8}" y="${sy(t) + 3.5}" text-anchor="end">${Math.round(t)}%</text>`;
+    });
+    if (mi >= 0) {
+      s += `<line class="mk" x1="${sx(mi)}" x2="${sx(mi)}" y1="${pt - 6}" y2="${pt + ih}"/><text class="mkt" x="${sx(mi) + 6}" y="${pt + 4}">${POLICY_MARK.text}</text>`;
+    }
+    buckets.forEach((b, i) => {
+      if (i % step === 0 || buckets.length <= 12) s += `<text class="ax" x="${sx(i)}" y="${H - 8}" text-anchor="middle">${b.label}</text>`;
+    });
+
+    const endLabels = [];
+    active.forEach(rm => {
+      let d = '', pen = false, lastPt = null, lastIdx = -1;
+      buckets.forEach((b, i) => {
+        if (!b.tot) { pen = false; return; }
+        const val = b.counts[rm.k] / b.tot * 100;
+        const px = sx(i), py = sy(val);
+        d += `${pen ? 'L' : 'M'}${px},${py}`;
+        pen = true;
+        lastPt = { x: px, y: py, val };
+        lastIdx = i;
+      });
+      if (d) s += `<path d="${d}" fill="none" stroke="${rm.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+      if (lastPt) {
+        s += `<circle cx="${lastPt.x}" cy="${lastPt.y}" r="3.2" fill="${rm.color}"/>`;
+        if (lastIdx >= buckets.length - 2) endLabels.push({ y: lastPt.y, val: lastPt.val, color: rm.color, x: lastPt.x });
+      }
+    });
+
+    // 右側末端百分比標籤防重疊
+    endLabels.sort((a, b) => a.y - b.y);
+    let prevY = pt - 8;
+    endLabels.forEach(lb => {
+      lb.ly = Math.max(lb.y + 3.5, prevY + 13);
+      if (lb.ly > pt + ih + 2) lb.ly = pt + ih + 2;
+      prevY = lb.ly;
+      s += `<text x="${lb.x + 7}" y="${lb.ly}" style="font-family:var(--mono);font-size:11px;font-weight:500;fill:${lb.color}">${lb.val.toFixed(0)}%</text>`;
+    });
+
+    const cw = iw / Math.max(buckets.length - 1, 1);
+    buckets.forEach((b, i) => {
+      const tipLines = active.map(rm => {
+        const n = b.counts[rm.k], p = b.tot ? (n / b.tot * 100) : 0;
+        return { p, text: `${rm.l}　<b>${p.toFixed(1)}%</b>（${n} 件）` };
+      }).sort((a, b2) => b2.p - a.p).map(x2 => x2.text);
+      const tip = b.tot ? `${b.label} · 共 ${b.tot.toLocaleString()} 件<br>${tipLines.join('<br>')}` : `${b.label} · 無資料`;
+      s += `<rect x="${sx(i) - cw / 2}" y="${pt}" width="${cw}" height="${ih}" fill="transparent" data-tip="${esc(tip)}"/>`;
+    });
+  }
+
+  el.innerHTML = s + '</svg>';
+
+  // 可點擊切換顯示的圖例
+  if ($('rtLegend')) {
+    $('rtLegend').innerHTML = present.map(rm => {
+      const off = RT.hidden.has(rm.k);
+      return `<button type="button" class="rt-lg${off ? ' off' : ''}" data-k="${rm.k}"><i style="background:${rm.color}"></i>${rm.l}</button>`;
+    }).join('') + '<span class="rt-lg-hint">點圖例可篩選房型</span>';
+  }
 }
 
 // ---------- 明細表 ----------
@@ -507,11 +689,32 @@ $('fG').addEventListener('change', e => { S.exG = e.target.checked; render(); })
 $('fNR').addEventListener('change', e => { S.exNR = e.target.checked; render(); });
 $('reset').onclick = () => {
   Object.assign(S, { year: 'all', region: 'all', month: 'all', type: 'all', period: 'all', exSp: true, exG: true, exNR: true, page: 0 });
+  RT.gran = null; RT.hidden.clear();
   ['fYear', 'fRegion', 'fMonth', 'fType'].forEach(i => { $(i).value = 'all'; });
   $('fSpecial').checked = $('fG').checked = $('fNR').checked = true;
   [...$('fPeriod').children].forEach(x => x.classList.toggle('on', x.dataset.v === 'all'));
   render();
 };
+if ($('rtGran')) $('rtGran').addEventListener('click', e => {
+  const b = e.target.closest('button[data-v]');
+  if (!b) return;
+  RT.gran = b.dataset.v;
+  renderRoomTrend(RT_LAST.cur, RT_LAST.ms);
+});
+if ($('rtStyle')) $('rtStyle').addEventListener('click', e => {
+  const b = e.target.closest('button[data-v]');
+  if (!b || b.dataset.v === RT.style) return;
+  RT.style = b.dataset.v;
+  renderRoomTrend(RT_LAST.cur, RT_LAST.ms);
+});
+if ($('rtLegend')) $('rtLegend').addEventListener('click', e => {
+  const b = e.target.closest('button[data-k]');
+  if (!b) return;
+  const k = Number(b.dataset.k);
+  if (RT.hidden.has(k)) RT.hidden.delete(k);
+  else RT.hidden.add(k);
+  renderRoomTrend(RT_LAST.cur, RT_LAST.ms);
+});
 document.querySelectorAll('.dt th.s').forEach(th => {
   th.onclick = () => { const k = th.dataset.k; S.dir = S.sort === k ? -S.dir : -1; S.sort = k; S.page = 0; renderTable(); };
 });

@@ -21,9 +21,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="theme.css">
-  <link rel="stylesheet" href="dashboard.css">
-  <link rel="stylesheet" href="home-v2.css">
+  <link rel="stylesheet" href="theme.css?v=20261204">
+  <link rel="stylesheet" href="dashboard.css?v=20261204">
+  <link rel="stylesheet" href="home-v2.css?v=20261204">
 </head>
 <body class="v2">
 <header class="top">
@@ -91,6 +91,25 @@
         <div class="panel c7"><div class="ph"><h3>建物單價分佈</h3><small>萬元/坪 · 件數</small></div><div class="chart" id="chHist"></div></div>
         <div class="panel c5"><div class="ph"><h3>各建物坪數的銷售狀況</h3><small>件數 · 總價中位數</small></div><div class="chart" id="chPingB"></div></div>
         <div class="panel c12"><div class="ph"><h3>各房型佔比與平均單價</h3><small>房型</small></div><div id="chRoom"></div></div>
+        <div class="panel c12">
+          <div class="ph ph-ctl">
+            <div class="ph-t"><h3>各房型佔比變動趨勢</h3><small id="rtSub">%</small></div>
+            <div class="rt-ctls">
+              <div class="seg" id="rtGran" role="group" aria-label="時間粒度">
+                <button type="button" data-v="q">每季</button>
+                <button type="button" data-v="m">每月</button>
+              </div>
+              <div class="div"></div>
+              <div class="seg" id="rtStyle" role="group" aria-label="圖表樣式">
+                <button type="button" data-v="line" class="on">折線</button>
+                <button type="button" data-v="stack">堆疊</button>
+              </div>
+            </div>
+          </div>
+          <div class="rt-sum" id="rtSum"></div>
+          <div class="chart" id="chRoomTrend"></div>
+          <div class="rt-lgd" id="rtLegend"></div>
+        </div>
       </div>
     </div>
   </details>
@@ -123,9 +142,9 @@
   <header><h3>數據品質警示</h3><button class="x" id="dx" aria-label="關閉">×</button></header>
   <div class="body" id="qaList"></div>
 </aside>
-<script src="config.js"></script>
-<script src="common.js"></script>
-<script src="app.js"></script>
-<script src="home-v2.js"></script>
+<script src="config.js?v=20261204"></script>
+<script src="common.js?v=20261204"></script>
+<script src="app.js?v=20261204"></script>
+<script src="home-v2.js?v=20261204"></script>
 </body>
 </html>
